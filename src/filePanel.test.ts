@@ -7,7 +7,9 @@ import {
   AUTO_REFRESH_SLOW_MS,
   AUTO_REFRESH_SLOW_TOTAL,
   autoRefreshDelay,
+  autoRefreshWanted,
   blankMenu,
+  canAutoRefresh,
   clampMenuPosition,
   clampPanelWidth,
   formatSize,
@@ -502,5 +504,59 @@ describe("文件面板设置按会话存储", () => {
     const store = normalizePanelStore(null);
     expect(store.expanded).toBe(true);
     expect(store.defaults).toEqual({ mode: "follow", auto: false, showHidden: false, path: null });
+  });
+});
+
+describe("自动刷新的放行条件", () => {
+  /// 一切正常的基线：开关开着、面板展开、有会话、窗口在前台
+  const base = {
+    enabled: true,
+    expanded: true,
+    collapsed: false,
+    panelHidden: false,
+    hasSession: true,
+    pageVisible: true,
+    renaming: false,
+    menuOpen: false,
+    dragging: false
+  };
+
+  it("基线状态放行，菜单 / 拖动 / 重命名三个瞬时状态各自拦住这一跳", () => {
+    expect(canAutoRefresh(base)).toBe(true);
+    expect(canAutoRefresh({ ...base, menuOpen: true })).toBe(false);
+    expect(canAutoRefresh({ ...base, dragging: true })).toBe(false);
+    expect(canAutoRefresh({ ...base, renaming: true })).toBe(false);
+  });
+
+  it("持续条件不成立时连排期都不该有，重试也救不了", () => {
+    for (const broken of [
+      { enabled: false },
+      { expanded: false },
+      { collapsed: true },
+      { panelHidden: true },
+      { hasSession: false },
+      { pageVisible: false }
+    ]) {
+      const gate = { ...base, ...broken };
+      expect(canAutoRefresh(gate)).toBe(false);
+      expect(autoRefreshWanted(gate)).toBe(false);
+    }
+  });
+
+  it("瞬时状态只影响这一跳，不影响定时器链该不该继续", () => {
+    // 这正是「呼吸标识还在动、时间却停了」的根因：
+    // 菜单/拖动/重命名结束后没有任何事件回来重排，链条一旦断掉就再也不会自己接上。
+    for (const transient of [{ menuOpen: true }, { dragging: true }, { renaming: true }]) {
+      const gate = { ...base, ...transient };
+      expect(canAutoRefresh(gate)).toBe(false);
+      expect(autoRefreshWanted(gate)).toBe(true);
+    }
+  });
+
+  it("失败退避有上限，不会因为连续失败把下一次推到无限远", () => {
+    expect(autoRefreshDelay(10, 0)).toBe(AUTO_REFRESH_MS);
+    expect(autoRefreshDelay(5000, 0)).toBe(AUTO_REFRESH_SLOW_MS);
+    expect(autoRefreshDelay(10, 3)).toBe(AUTO_REFRESH_MS * 8);
+    expect(autoRefreshDelay(10, 99)).toBe(8000);
   });
 });

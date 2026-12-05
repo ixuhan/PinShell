@@ -359,6 +359,52 @@ export function autoRefreshDelay(total: number, failures: number): number {
   return Math.min(base * 2 ** Math.min(failures, 3), 24000);
 }
 
+/// 被「瞬时状态」挡住时的重试间隔。弹菜单、拖动、行内重命名都只持续几秒，
+/// 定时器不能因为它们一次就永久停掉——那之后没有任何事件会回来重排。
+export const AUTO_REFRESH_RETRY_MS = 1000;
+
+/// 自动刷新此刻的外部条件。拆成「持续条件」与「瞬时条件」两组是为了区分
+/// 两件不同的事：链条该不该继续排期，和这一次该不该真的去读盘。
+export interface AutoRefreshGate {
+  /// 用户开着自动刷新
+  enabled: boolean;
+  /// 文件子栏展开着
+  expanded: boolean;
+  /// 整条功能栏没收起
+  collapsed: boolean;
+  /// 面板被功能栏设置隐藏了
+  panelHidden: boolean;
+  /// 有焦点会话（没有会话就没有目录可列）
+  hasSession: boolean;
+  /// 窗口在前台
+  pageVisible: boolean;
+  /// 正在行内重命名：期间重画会把输入框抹掉
+  renaming: boolean;
+  /// 弹着菜单：重画会让菜单下面那行换掉
+  menuOpen: boolean;
+  /// 正在拖面板：拖动中每次重排都会闪
+  dragging: boolean;
+}
+
+/// 只判**持续条件**：自动刷新的定时器链该不该继续。
+/// 菜单、拖拽、重命名结束后没有事件会回来重排，所以只要这组条件还成立，
+/// 定时器就必须继续走（被瞬时条件挡住的那些次由重试间隔接上）。
+export function autoRefreshWanted(gate: AutoRefreshGate): boolean {
+  return (
+    gate.enabled &&
+    gate.expanded &&
+    !gate.collapsed &&
+    !gate.panelHidden &&
+    gate.hasSession &&
+    gate.pageVisible
+  );
+}
+
+/// 这一次能不能真的去读盘：持续条件之上再排除瞬时状态。
+export function canAutoRefresh(gate: AutoRefreshGate): boolean {
+  return autoRefreshWanted(gate) && !gate.renaming && !gate.menuOpen && !gate.dragging;
+}
+
 /// 面板宽度的硬边界：太窄看不清名字，太宽会把终端挤到没法用。
 export const MIN_PANEL_WIDTH = 140;
 export const MAX_PANEL_WIDTH = 560;

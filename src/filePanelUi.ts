@@ -7,8 +7,11 @@ import { onLocaleChange, t } from "./i18n";
 import { closePopupMenu, isPopupMenuOpen, showPopupMenu, type PopupItem } from "./popupMenu";
 import {
   AUTO_REFRESH_MS,
+  AUTO_REFRESH_RETRY_MS,
   autoRefreshDelay,
+  autoRefreshWanted,
   blankMenu,
+  canAutoRefresh,
   clampPanelWidth,
   DEFAULT_FILE_PANEL_HEIGHT,
   formatFullTime,
@@ -27,6 +30,7 @@ import {
   sortEntries,
   SORT_DIR_KEY,
   SORT_FIELD_KEY,
+  type AutoRefreshGate,
   type FilePanelMode,
   type FilePanelPrefs,
   type FilePanelStore,
@@ -172,7 +176,7 @@ export function setupFilePanel(deps: FilePanelDeps) {
       label: t("files.shellMenu"),
       run: () => void openNativeMenu(target.path)
     });
-    showPopupMenu({ x, y }, items, { minWidth: 190 });
+    showPopupMenu({ x, y }, items, { minWidth: 190, onClose: () => scheduleAuto() });
   }
 
   /// 列表空白处的菜单。末项是原生背景菜单（新建 / 粘贴 / 属性……）。
@@ -190,7 +194,7 @@ export function setupFilePanel(deps: FilePanelDeps) {
       label: t("files.shellMenuBlank"),
       run: () => void openNativeBlankMenu(path)
     });
-    showPopupMenu({ x, y }, items, { minWidth: 190 });
+    showPopupMenu({ x, y }, items, { minWidth: 190, onClose: () => scheduleAuto() });
   }
 
   /// 系统 Shell 的菜单（helper 进程）。弹不出来就把原因写在页脚，不再回退——
@@ -284,7 +288,7 @@ export function setupFilePanel(deps: FilePanelDeps) {
         { label: t("files.delete"), danger: true, run: () => void removeEntry(target) },
         { label: t("common.cancel") }
       ],
-      { minWidth: 220 }
+      { minWidth: 220, onClose: () => scheduleAuto() }
     );
   }
 
@@ -817,21 +821,24 @@ export function setupFilePanel(deps: FilePanelDeps) {
     }
   });
 
-  /// 现在允许自动刷新吗：开关开着、面板展开、整栏没收起、有会话、窗口可见、
-  /// 不在拖拽中，也没有正在行内重命名（重画会把输入框抹掉）。
-  /// 任一不满足就不排期，省掉白读盘，也不会在拖动面板时插进一次重绘。
+  /// 自动刷新的判定条件。拆两组是为了不在「弹一次菜单」上翻车：
+  /// 持续条件决定链条还走不走，瞬时条件只决定这一跳要不要真的读盘。
+  function autoGate(): AutoRefreshGate {
+    return {
+      enabled: auto,
+      expanded,
+      collapsed,
+      panelHidden: panel.hidden,
+      hasSession: deps.sessionId() !== "",
+      pageVisible: document.visibilityState === "visible",
+      renaming,
+      menuOpen: isPopupMenuOpen(),
+      dragging: document.body.classList.contains(DRAGGING_CLASS)
+    };
+  }
+
   function canAuto(): boolean {
-    return (
-      auto &&
-      expanded &&
-      !collapsed &&
-      !panel.hidden &&
-      !renaming &&
-      deps.sessionId() !== "" &&
-      document.visibilityState === "visible" &&
-      !isPopupMenuOpen() &&
-      !document.body.classList.contains(DRAGGING_CLASS)
-    );
+    return canAutoRefresh(autoGate());
   }
 
   function stopAuto() {
@@ -842,19 +849,35 @@ export function setupFilePanel(deps: FilePanelDeps) {
 
   /// 从此刻起重新计时。每次拉取结束、切换开关、展开面板都走这里，
   /// 保证「上一次回来之后再等一个周期」，慢盘上不会把请求堆起来。
+  /// 被菜单/拖拽/重命名挡住时按重试间隔排：那几件事结束后**没有事件**会
+  /// 回来重排（右键菜单关闭、拖动收尾都不会通知这里），只能靠自己续上。
   function scheduleAuto() {
     stopAuto();
-    if (!canAuto()) return;
+    if (!autoRefreshWanted(autoGate())) return;
     autoTimer = window.setTimeout(
       () => void autoTick(),
-      autoRefreshDelay(lastListing?.total ?? 0, autoFailures)
+      canAuto() ? autoRefreshDelay(lastListing?.total ?? 0, autoFailures) : AUTO_REFRESH_RETRY_MS
     );
   }
 
   async function autoTick(): Promise<void> {
     autoTimer = undefined;
-    if (!canAuto()) return;
-    const ok = await reload();
+    if (!canAuto()) {
+      // 这一跳被瞬时状态挡住：只要持续条件还在，就隔一个短周期再试。
+      // 少了这一步，一次右键菜单就能让定时器链永久断掉——呼吸标识还在动、时间却停了。
+      if (autoRefreshWanted(autoGate())) {
+        autoTimer = window.setTimeout(() => void autoTick(), AUTO_REFRESH_RETRY_MS);
+      }
+      return;
+    }
+    let ok = false;
+    try {
+      ok = await reload();
+    } catch {
+      // reload 自己会兜住读盘与重画，走到这里说明有更意外的错。
+      // 但无论怎样都要把下一跳排上：抛出去就等于把定时器链打断了。
+      ok = false;
+    }
     autoFailures = ok ? 0 : Math.min(autoFailures + 1, 3);
     scheduleAuto(); // 按更新后的失败次数重排；成功时与 reload 里排的那次等价
   }
@@ -947,7 +970,7 @@ export function setupFilePanel(deps: FilePanelDeps) {
         checked: option.field === sortField && option.dir === sortDir,
         run: () => setSort(option.field, option.dir)
       })),
-      { minWidth: 168 }
+      { minWidth: 168, onClose: () => scheduleAuto() }
     );
   });
 
