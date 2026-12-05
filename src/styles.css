@@ -756,6 +756,26 @@ body {
   text-overflow: ellipsis;
 }
 
+/* [hidden] 的浏览器默认规则是 display:none，但上面 `#titlebar-tools button`
+   写了 display:flex，特异性更高会把它顶掉：结果角标即使 hidden 也一直挂在
+   标题栏上，只是一句文案都没有，看起来就是个光秃秃的下载箭头。
+   全站同一个坑（#sess-expand、#ports-refreshed 也各补了一条），这里必须显式压回去。 */
+#titlebar-tools button#update-badge[hidden] {
+  display: none;
+}
+
+/* 关于区块里靠 hidden 显隐的几件（进度条、说明、提示、下载/安装按钮）。
+   它们现在都没写 display，默认规则够用；但同一个坑已经踩过三次，
+   这里一次性锁死，免得以后给它们加 display 时又冒出「最新版却挂着下载按钮」。 */
+#update-progress[hidden],
+#update-notes[hidden],
+#update-hint[hidden],
+#update-download[hidden],
+#update-install[hidden],
+#settings-check-update[hidden] {
+  display: none;
+}
+
 #titlebar-actions {
   flex: none;
   display: flex;
