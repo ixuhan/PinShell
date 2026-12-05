@@ -40,6 +40,7 @@ import { applyStaticI18n, initLocale, onLocaleChange, t } from "./i18n";
 import { closePopupMenu, showPopupMenu, type PopupItem, type PopupMenuHandle } from "./popupMenu";
 import { applyTheme, readTheme, xtermTheme } from "./theme";
 import { setupGlobalSettings } from "./globalSettingsUi";
+import { setupUpdaterUi, type UpdaterUiHandle } from "./updaterUi";
 import { setupRightBar } from "./rightBarUi";
 import { setupSerialPortsPanel, type SerialPortsPanelHandle } from "./serialPortsPanelUi";
 import { setupSessionSettingsUi, type SessionSettings } from "./sessionSettingsUi";
@@ -260,13 +261,22 @@ function refreshChromeText() {
 // 此时各面板还没恢复自己的折叠状态，`rb-fill` 会在它们的类名变化后被重算一次。
 const rightBar = setupRightBar({ layoutChanged: () => syncSize() });
 
+// 在线更新的界面（设置里的「关于」+ 标题栏角标）稍后装配：它要借全局设置的
+// `open()`，而设置弹窗打开时又要反过来让更新模块刷一次版本号，所以先留个变量。
+let updaterUi: UpdaterUiHandle | null = null;
+
 const globalSettings = setupGlobalSettings({
   themeChanged: () => applyTermTheme(),
-  rightBar
+  rightBar,
+  onOpen: () => updaterUi?.refresh()
 });
 
 document.getElementById("settings-open")!.addEventListener("click", () => globalSettings.open());
 settingsOpenSidebar.addEventListener("click", () => globalSettings.open());
+
+updaterUi = setupUpdaterUi({ openSettings: () => globalSettings.open() });
+// 启动 3 秒后静默查一次：有更新只亮角标，失败不打扰（用户手动点「检查更新」才报错）
+updaterUi.autoCheck();
 
 onLocaleChange(() => refreshChromeText());
 

@@ -67,6 +67,8 @@
 
 系统要求：Windows 10/11 x64（依赖 WebView2，Windows 11 已内置）。
 
+安装版带在线更新：启动后自动查一次新版本，有更新时标题栏出现角标，点开在「全局设置 → 关于」里下载并安装，装完自动重开。更新包走 GitHub Releases 的 `latest.json` 并做 minisign 验签，签名不对不会安装。
+
 ## 🚀 从源码构建
 
 ```bash

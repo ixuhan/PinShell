@@ -41,6 +41,38 @@
 
 如果要在本地验证签名产物：`$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$HOME\.tauri\pinshell.key" -Raw`，再 `npm run app:build -- --config src-tauri/tauri.release.conf.json`。
 
+## 客户端怎么用这条链路
+
+代码分两层：
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/updater.ts` | 纯状态机：`idle / disabled / checking / uptodate / available / downloading / ready / installing / failed`。不碰 DOM、不碰插件，可在 L0 里测 |
+| `src/updaterUi.ts` | 把 `@tauri-apps/plugin-updater` 适配成 `UpdateBackend`，把状态画进设置「关于」区块与标题栏角标 |
+
+流程刻意拆成三段，不用插件的一把 `downloadAndInstall`：
+
+1. **检查**：启动后 3 秒静默查一次（失败不打扰用户，有更新只在标题栏亮角标）；设置里的「检查更新」是显式检查，失败会显示原因。
+2. **下载**：点「下载更新」后进度条按累计字节走（`Started` 拿总长、`Progress` 累加增量）。服务器没给 `Content-Length` 时切成不确定动画，不编造百分比。失败退回 `available`，按钮变成「重试下载」，不用重新查版本。
+3. **安装**：下载并验签完成后点「安装并重启」。Windows 上 NSIS 以 `passive` 模式带 `/R /ARGS` 启动，当前进程立即 `exit(0)`，装完由安装器把应用重新拉起来——所以「安装完成」这个状态在界面上不存在，窗口直接消失再自己回来。
+
+几个取舍：
+
+- **静默检查只在启动时跑一次**，不做常驻轮询：终端工具长期开着，每小时查一次 GitHub 只是噪音。
+- **发布说明是纯文本**（`latest.json` 的 `notes`），只读展示，不做 Markdown 渲染——内容来自自己的仓库，没必要为它引入一个解析器。
+- **安装前提醒会结束终端会话**：`install()` 是让进程退出，正在跑的 shell 会一起结束。这句话只在 `ready` 阶段出现。
+- **未配置更新源时明确降级**：开发构建里插件没注册，`updater_configured` 返回 false，界面显示「未配置更新源」而不是抛一个看不懂的插件错误。
+
+对应权限（`src-tauri/capabilities/default.json`）：
+
+```json
+"updater:allow-check",
+"updater:allow-download",
+"updater:allow-install"
+```
+
+只给这三条：下载和安装拆开是为了让界面能分两段确认；不引入 `plugin-process` 的 `restart`，因为 Windows 的重启由安装器自己完成。
+
 ## 当前限制
 
 - 自动升级的端到端验收需要至少两个真实签名的 Release（旧版安装包 + 新版更新包），并在隔离 Windows 用户或虚拟机里实测安装、下载、验签、替换全过程；单元测试和 CI 构建都不能代替这一步。`v0.1.0` 是不带签名的旧包，不能作为升级基线。

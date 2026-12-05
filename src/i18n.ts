@@ -24,6 +24,9 @@ const DICT = {
   "titlebar.maximize": ["最大化", "Maximize"],
   "titlebar.restore": ["还原", "Restore"],
   "titlebar.close": ["关闭", "Close"],
+  "titlebar.updateBadge": ["更新 {version}", "Update {version}"],
+  "titlebar.updateDownloading": ["更新 {percent}%", "Update {percent}%"],
+  "titlebar.updateOpen": ["打开全局设置安装 {version}", "Open global settings to install {version}"],
 
   // ---------- 侧栏通用 ----------
   "panel.collapse": ["收起{label}", "Collapse {label}"],
@@ -392,6 +395,19 @@ const DICT = {
   "globalSettings.updateAvailable": ["发现新版本 {version}", "Version {version} is available"],
   "globalSettings.updateFailed": ["检查更新失败：{error}", "Update check failed: {error}"],
   "globalSettings.notConfigured": ["未配置更新源，无法检查更新", "No update source configured"],
+  "globalSettings.retry": ["重试", "Retry"],
+  "globalSettings.download": ["下载更新", "Download update"],
+  "globalSettings.retryDownload": ["重试下载", "Retry download"],
+  "globalSettings.downloading": ["正在下载 {percent}%（{size} / {total}）", "Downloading {percent}% ({size} of {total})"],
+  "globalSettings.downloadingUnknown": ["正在下载，已接收 {size}", "Downloading, {size} received"],
+  "globalSettings.downloadFailed": ["下载失败：{error}", "Download failed: {error}"],
+  "globalSettings.downloaded": ["下载完成，可以安装", "Downloaded, ready to install"],
+  "globalSettings.installAndRestart": ["安装并重启", "Install and restart"],
+  "globalSettings.retryInstall": ["重试安装", "Retry install"],
+  "globalSettings.installing": ["正在启动安装程序，PinShell 会退出并自动重开", "Starting the installer; PinShell will close and reopen"],
+  "globalSettings.installFailed": ["安装失败：{error}", "Install failed: {error}"],
+  "globalSettings.installHint": ["安装时 PinShell 会退出，装完自动重新打开；正在运行的终端会话会被结束。", "PinShell closes during install and reopens afterwards; running terminal sessions end."],
+  "globalSettings.installingHint": ["安装程序接管后窗口会自己关闭。若迟迟没有反应，可以关掉 PinShell 重开再试一次。", "The window closes once the installer takes over. If nothing happens, close PinShell and try again."],
   "globalSettings.done": ["完成", "Done"],
 
   // ---------- 通用 ----------
