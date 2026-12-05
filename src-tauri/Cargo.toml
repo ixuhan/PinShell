@@ -1,6 +1,6 @@
 [package]
 name = "pinshell"
-version = "0.1.2"
+version = "0.1.3"
 description = "PinShell - Windows enhanced workflow terminal"
 edition = "2021"
 rust-version = "1.77"
