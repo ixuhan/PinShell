@@ -11,3 +11,6 @@ tests/report/
 # 手工探针脚本、截图与一次性复现文件（保留在本地，不进仓库）
 .probe/
 .review_main.diff
+
+# 工作区的助手记忆与身份文件：属于本机上下文，不进仓库
+.workbuddy/
