@@ -3508,6 +3508,16 @@ const listenOwn = listen<Ownership>("pty:ownership", (event) => {
   applyOwnership(event.payload);
 });
 
+// 启动目录被删后又被自动建回来：提示一句，免得用户以为目录自己冒出来。
+// 只在焦点会话上提示，后台格子的恢复不抢当前输入条。
+const listenStartDirRecreated = listen<{ id: string; path: string }>(
+  "session:start_dir_recreated",
+  (event) => {
+    if (event.payload.id !== focusSessionId) return;
+    showNotice(t("session.startDirRecreated", { path: event.payload.path }), false, 6000);
+  }
+);
+
 // 串口状态：连上 / 主动断开 / 读写失败。后端只在变化时发，前端只负责画。
 const listenSerial = listen<SerialStatus>("serial:status", (event) => {
   serialStatusBySession.set(event.payload.id, event.payload);
@@ -3718,6 +3728,7 @@ void Promise.all([
   listenOut,
   listenExit,
   listenOwn,
+  listenStartDirRecreated,
   listenSerial,
   listenCwd,
   listenHistory,

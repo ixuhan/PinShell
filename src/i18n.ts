@@ -124,6 +124,7 @@ const DICT = {
   "session.freeze": ["冻结会话", "Freeze session"],
   "session.freezeHint": ["结束进程/端口但保留记录、历史与屏幕，点开会重新拉起", "End the process/port but keep the record, history and screen; open it again to restart"],
   "session.restart": ["重启会话", "Restart session"],
+  "session.startDirRecreated": ["原工作目录已不存在，已重新创建：{path}", "The original working folder was missing and has been recreated: {path}"],
   "session.restartHint": ["结束并重新拉起进程/端口，保留记录、历史与屏幕。卡住没反应时用它恢复", "End and relaunch the process/port, keeping the record, history and screen. Use this when the session stops responding"],
   "session.resume": ["继续", "Resume"],
   "session.pause": ["暂停", "Pause"],

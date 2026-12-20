@@ -1039,7 +1039,12 @@ fn spawn_session(
     let effective_cwd = cwd.clone().or(project_root).filter(|d| !d.trim().is_empty());
     let mut cmd = CommandBuilder::new(&shell);
     cmd.env("TERM", "xterm-256color");
+    // 启动目录被删掉时自动把它建回来：重开会话不该卡在「目录名无效」。
+    let mut recreated_dir: Option<String> = None;
     if let Some(dir) = &effective_cwd {
+        if ensure_start_dir(dir)? {
+            recreated_dir = Some(dir.clone());
+        }
         cmd.cwd(dir.as_str());
     }
 
@@ -1207,6 +1212,12 @@ fn spawn_session(
     start_pumps(&app, &session, &id);
     start_reader(app.clone(), session.clone(), id.clone());
     push_ownership(&app, &session, &id);
+    if let Some(path) = recreated_dir {
+        let _ = app.emit(
+            "session:start_dir_recreated",
+            StartDirRecreatedPayload { id: id.clone(), path },
+        );
+    }
     Ok(id)
 }
 
@@ -2916,6 +2927,25 @@ fn move_to_trash(target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+struct StartDirRecreatedPayload {
+    id: String,
+    path: String,
+}
+
+/// 启动目录不存在时把它建回来（含缺失的父目录）。
+/// 用户删掉原目录后再打开会话，会话照常拉起；返回是否真的新建了。
+/// 路径被文件占着、盘符不存在或没有权限时返回错误，由调用方作为 spawn 失败上报。
+fn ensure_start_dir(dir: &str) -> Result<bool, String> {
+    let path = Path::new(dir);
+    if path.is_dir() {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(path)
+        .map_err(|err| format!("无法创建启动目录 {}: {err}", path.display()))?;
+    Ok(true)
+}
+
 /// 非 Windows 没有「回收站」这个概念，明确报错而不是悄悄永久删除。
 #[cfg(not(windows))]
 fn move_to_trash(target: &Path) -> Result<(), String> {
@@ -3653,6 +3683,26 @@ mod tests {
             super::parse_placement(Some("top")).unwrap(),
             Some(Placement::Top)
         );
+    }
+
+    #[test]
+    fn ensure_start_dir_recreates_missing_directory_and_leaves_existing_alone() {
+        use super::ensure_start_dir;
+        let base = std::env::temp_dir().join(format!("pinshell-start-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let target = base.join("nested").join("work");
+        // 不存在：连父目录一起建出来，并报告确实建了
+        assert!(ensure_start_dir(&target.to_string_lossy()).unwrap());
+        assert!(target.is_dir());
+        // 已存在：返回 false，不碰里面已有的文件
+        std::fs::write(target.join("keep.txt"), "x").unwrap();
+        assert!(!ensure_start_dir(&target.to_string_lossy()).unwrap());
+        assert!(target.join("keep.txt").is_file());
+        // 路径被文件占着：报错而不是静默失败
+        let file = base.join("occupied");
+        std::fs::write(&file, "x").unwrap();
+        assert!(ensure_start_dir(&file.to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
