@@ -1089,12 +1089,12 @@ fn spawn_session(
         .to_string();
     // 会话设置与运行时日志先装配好（guard 仍武装）：RuntimeLog 失败时提前
     // 返回，由 guard kill 掉 shell，session 尚未进入 state.sessions。
-    let saved = state
+    let (saved, saved_override) = state
         .workspace
         .lock()
         .session(&id)
-        .map(|meta| meta.settings.clone())
-        .unwrap_or_default();
+        .map(|meta| (meta.settings.clone(), meta.input_override))
+        .unwrap_or_else(|| (SessionSettings::default(), Override::None));
     let runtime_log =
         session_log::RuntimeLog::new(saved.clone()).map_err(|e| format!("runtime log: {e}"))?;
 
@@ -1109,6 +1109,7 @@ fn spawn_session(
     let session = new_session(transport);
     *session.runtime_log.lock() = Some(runtime_log);
     *session.settings.lock() = saved;
+    session.input.lock().ovr = saved_override;
 
     // 工作区只在这里改一次：归属、布局、落点要么一起成功，要么一起不发生。
     // 失败时新进程直接 close（终端 = 杀进程），state.sessions 里还没有它，不会留孤儿。
@@ -1748,18 +1749,19 @@ fn spawn_serial_session(
     };
     let default_title = config.default_title();
     let session = new_session(transport);
-    let saved = state
+    let (saved, saved_override) = state
         .workspace
         .lock()
         .session(&id)
-        .map(|meta| meta.settings.clone())
-        .unwrap_or_default();
+        .map(|meta| (meta.settings.clone(), meta.input_override))
+        .unwrap_or_else(|| (SessionSettings::default(), Override::None));
     // 端口靠 SerialTransport 的 Drop 关闭：这一行失败提前返回时，局部 Arc
     // 一起 drop，端口句柄随之释放（与终端路径的 ChildGuard 互补）。
     *session.runtime_log.lock() = Some(
         session_log::RuntimeLog::new(saved.clone()).map_err(SpawnError::from)?,
     );
     *session.settings.lock() = saved;
+    session.input.lock().ovr = saved_override;
 
     // 工作区只改一次；失败时关掉刚开的端口，进程/端口不会留在工作区外面
     let was_frozen: bool;
@@ -2988,6 +2990,14 @@ fn pty_set_override(
         .cloned()
         .ok_or_else(|| format!("no session {id}"))?;
     session.input.lock().ovr = ovr;
+    // 直通 / 接管是用户显式锁定，属于会话状态：同步进工作区并落盘，重启后按原样恢复
+    let changed = {
+        let mut workspace = state.workspace.lock();
+        workspace.set_input_override(&id, ovr).unwrap_or(false)
+    };
+    if changed {
+        persist_workspace(&state);
+    }
     push_ownership(&app, &session, &id);
     Ok(())
 }

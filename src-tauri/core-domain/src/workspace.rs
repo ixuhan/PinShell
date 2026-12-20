@@ -11,7 +11,7 @@
 //! 空项目合法：`layout` 为 `None` 就是「关掉最后一格之后留下的空壳」，项目节点仍在，
 //! 可以继续投放新会话。
 
-use crate::ownership::TransportKind;
+use crate::ownership::{Override, TransportKind};
 use crate::serial::SerialConfig;
 use std::collections::{HashMap, HashSet};
 
@@ -141,6 +141,9 @@ pub struct SessionMeta {
     pub hot: bool,
     /// 归属：会话所属的项目。项目是唯一容器，没有无主会话。
     pub owner: String,
+    /// 用户显式锁定的输入归属（直通 / 接管）。`None` 表示交给状态机。
+    /// 属于会话的持久状态：重启后按原样恢复，不因冷会话重新拉起而丢失。
+    pub input_override: Override,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +204,7 @@ impl SessionMeta {
             settings: SessionSettings::default(),
             hot: false,
             owner: owner.into(),
+            input_override: Override::None,
         }
     }
 
@@ -220,6 +224,7 @@ impl SessionMeta {
             settings: SessionSettings::default(),
             hot: false,
             owner: owner.into(),
+            input_override: Override::None,
         }
     }
 }
@@ -309,6 +314,23 @@ impl Workspace {
             .ok_or_else(|| WorkspaceError::UnknownSession(id.to_string()))?;
         session.hot = hot;
         Ok(())
+    }
+
+    /// 用户显式锁定输入归属（直通 / 接管）的唯一写入口。返回是否真的变了，
+    /// 调用方据此决定要不要落盘。运行时句柄里的 `ovr` 由会话层同步。
+    pub fn set_input_override(
+        &mut self,
+        id: &str,
+        ovr: Override,
+    ) -> Result<bool, WorkspaceError> {
+        let session = self
+            .session_mut(id)
+            .ok_or_else(|| WorkspaceError::UnknownSession(id.to_string()))?;
+        if session.input_override == ovr {
+            return Ok(false);
+        }
+        session.input_override = ovr;
+        Ok(true)
     }
 
     /// 跟随 Shell 上报的工作目录。返回是否真的变了：调用方只在变了时落盘，
@@ -1650,6 +1672,40 @@ mod tests {
         assert_eq!(workspace.set_cwd("a", "D:/work"), Ok(true));
         assert_eq!(
             workspace.set_cwd("missing", "C:/"),
+            Err(WorkspaceError::UnknownSession("missing".into()))
+        );
+    }
+
+    #[test]
+    fn set_input_override_reports_only_real_changes() {
+        let (mut workspace, _project) = two_panes();
+        // 新会话默认交给状态机
+        assert_eq!(workspace.session("a").unwrap().input_override, Override::None);
+        assert_eq!(
+            workspace.set_input_override("a", Override::ForcePassthrough),
+            Ok(true)
+        );
+        assert_eq!(
+            workspace.session("a").unwrap().input_override,
+            Override::ForcePassthrough
+        );
+        // 同一锁定态重复设置不算变更，调用方据此跳过落盘
+        assert_eq!(
+            workspace.set_input_override("a", Override::ForcePassthrough),
+            Ok(false)
+        );
+        // 只有目标会话受影响，兄弟会话保持原样
+        assert_eq!(workspace.session("b").unwrap().input_override, Override::None);
+        assert_eq!(
+            workspace.set_input_override("a", Override::ForceInputBar),
+            Ok(true)
+        );
+        assert_eq!(
+            workspace.set_input_override("a", Override::None),
+            Ok(true)
+        );
+        assert_eq!(
+            workspace.set_input_override("missing", Override::ForceInputBar),
             Err(WorkspaceError::UnknownSession("missing".into()))
         );
     }

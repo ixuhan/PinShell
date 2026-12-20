@@ -10,7 +10,7 @@
 //!
 //! 读取：主文件坏了退 `.bak`；两个都坏返回 `Unreadable`，由调用方决定是否重置。
 
-use core_domain::ownership::TransportKind;
+use core_domain::ownership::{Override, TransportKind};
 use core_domain::serial::{
     DataBits, FlowControl, LineEnding, Parity, SendMode, SerialConfig, StopBits,
 };
@@ -317,6 +317,27 @@ struct SessionFile {
     /// 加载阶段直接丢弃这些会话——独立会话已不存在（ADR 0008）。
     #[serde(default)]
     owner: Option<String>,
+    /// 用户显式锁定的输入归属：`none` / `input_bar` / `passthrough`。
+    /// 老文件没有这个字段时按 `none` 读回；不认识的值也退回 `none`，
+    /// 不因为一个枚举值让整份工作区落进 `Unreadable`。
+    #[serde(default)]
+    input_override: Option<String>,
+}
+
+fn override_to_file(ovr: Override) -> &'static str {
+    match ovr {
+        Override::None => "none",
+        Override::ForceInputBar => "input_bar",
+        Override::ForcePassthrough => "passthrough",
+    }
+}
+
+fn override_from_file(value: Option<&str>) -> Override {
+    match value {
+        Some("input_bar") => Override::ForceInputBar,
+        Some("passthrough") => Override::ForcePassthrough,
+        _ => Override::None,
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -610,6 +631,7 @@ fn workspace_to_file(workspace: &Workspace) -> WorkspaceFile {
                 settings: SettingsFile::from(&session.settings),
                 hot: session.hot,
                 owner: Some(session.owner.clone()),
+                input_override: Some(override_to_file(session.input_override).to_string()),
             })
             .collect(),
     }
@@ -683,6 +705,7 @@ fn workspace_from_file(file: WorkspaceFile) -> Result<Workspace, String> {
                     settings: session.settings.to_settings(),
                     hot: false,
                     owner,
+                    input_override: override_from_file(session.input_override.as_deref()),
                 })
             })
             .collect(),
@@ -867,6 +890,51 @@ mod tests {
                 assert_eq!(meta.transport, TransportKind::Serial);
                 assert_eq!(meta.serial.as_ref(), Some(&config));
                 assert_eq!(back, ws);
+            }
+            other => panic!("expected Loaded, got {:?}", describe(&other)),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn input_override_round_trips_through_disk() {
+        let dir = temp_dir("input-override");
+        let mut ws = sample_workspace();
+        ws.set_input_override("s1", Override::ForcePassthrough).unwrap();
+        ws.set_input_override("s2", Override::ForceInputBar).unwrap();
+        save_workspace(&dir, &ws).unwrap();
+
+        match load_workspace(&dir) {
+            WorkspaceLoad::Loaded(back) => {
+                assert_eq!(back.session("s1").unwrap().input_override, Override::ForcePassthrough);
+                assert_eq!(back.session("s2").unwrap().input_override, Override::ForceInputBar);
+                assert_eq!(back, ws);
+            }
+            other => panic!("expected Loaded, got {:?}", describe(&other)),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_or_unknown_input_override_falls_back_to_none() {
+        let dir = temp_dir("input-override-fallback");
+        fs::create_dir_all(&dir).unwrap();
+        // 老文件没有 input_override；未知取值也不能让整份工作区读不出来
+        fs::write(
+            dir.join(WORKSPACE_FILE),
+            r#"{"version":4,
+                "projects":[{"id":"p1","name":"P","layout":{"kind":"split","axis":"horizontal","ratio":0.5,
+                    "first":{"kind":"leaf","session":"old"},"second":{"kind":"leaf","session":"weird"}}}],
+                "sessions":[
+                {"id":"old","owner":"p1","title":"sh","transport":"terminal","shell":"pwsh.exe"},
+                {"id":"weird","owner":"p1","title":"sh","transport":"terminal","shell":"pwsh.exe","input_override":"future_mode"}
+            ]}"#,
+        )
+        .unwrap();
+        match load_workspace(&dir) {
+            WorkspaceLoad::Loaded(workspace) => {
+                assert_eq!(workspace.session("old").unwrap().input_override, Override::None);
+                assert_eq!(workspace.session("weird").unwrap().input_override, Override::None);
             }
             other => panic!("expected Loaded, got {:?}", describe(&other)),
         }
