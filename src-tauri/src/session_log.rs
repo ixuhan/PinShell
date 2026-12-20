@@ -703,6 +703,58 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
         fs::remove_dir_all(d2).unwrap();
     }
+    /// 只删了日志文件、目录还在：重开会话（`RuntimeLog::new`）必须主动新建文件继续写，
+    /// 而不是因为没有旧文件就放弃写日志。
+    #[test]
+    fn reopening_recreates_a_deleted_log_file_when_the_directory_remains() {
+        let d = dir();
+        let s = settings(&d); // logging = true，文件名固定为 test.log
+        let mut first = RuntimeLog::new(s.clone()).unwrap();
+        first.receive("before", false).unwrap();
+        drop(first);
+        assert_eq!(fs::read_to_string(d.join("test.log")).unwrap(), "before");
+
+        // 模拟关闭软件后删掉文件（目录仍在）
+        fs::remove_file(d.join("test.log")).unwrap();
+        assert!(!d.join("test.log").exists());
+        assert!(d.is_dir());
+
+        // 重新打开会话：新 RuntimeLog 立刻把同名文件建回来，之后的输出写进新文件
+        let mut second = RuntimeLog::new(s).unwrap();
+        assert!(d.join("test.log").exists(), "重开会话应主动新建日志文件");
+        second.receive("after", false).unwrap();
+        drop(second);
+        assert_eq!(fs::read_to_string(d.join("test.log")).unwrap(), "after");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// 文件名带时间占位符（默认模板）时，重开生成的是按当前时间命名的新文件：
+    /// 被删的旧文件不会按原名恢复，但日志不会断档。
+    #[test]
+    fn reopening_with_a_timestamp_filename_creates_a_fresh_file() {
+        let d = dir();
+        let mut s = settings(&d);
+        s.log_filename = "%Y%M%D-%h%m%s.log".into();
+        let first = RuntimeLog::new(s.clone()).unwrap();
+        drop(first);
+        let generated = fs::read_dir(&d)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::remove_file(&generated).unwrap();
+
+        let second = RuntimeLog::new(s).unwrap();
+        let files: Vec<_> = fs::read_dir(&d)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "重开会话应新建一份日志文件");
+        drop(second);
+        fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn file_timestamps_tx_and_toggle() {
         let d = dir();
