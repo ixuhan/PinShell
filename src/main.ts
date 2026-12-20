@@ -884,7 +884,7 @@ function showTerminalSelectionMenu(text: string, x: number, y: number) {
 /// 右键落在终端选区上时弹「复制」，返回 true 表示这次右键已被处理。
 /// 分格后 xterm 挂在 .pane 内：contextmenu 从终端往外冒，.pane 会比 #term-host
 /// 先收到事件。所以 .pane 的处理器必须先调这里，否则它自己的 stopPropagation
-/// 会把复制菜单截断，只剩「关格 / 移除」——复制选项就是这样丢的。
+/// 会把复制菜单截断，只剩格子快捷菜单——复制选项就是这样丢的。
 function tryCopySelectionMenu(event: MouseEvent): boolean {
   // 右键落在哪个格子就复制哪个格子的选区：分格之后不能再看「焦点终端」
   const view = viewAt(event.target);
@@ -901,7 +901,12 @@ function openSessionSettings(session: TreeSession) {
   void sessionSettingsUi?.open(session.id, session.title, session.transport === "serial");
 }
 
-function showSessionMenu(session: TreeSession, x: number, y: number) {
+/// 会话的常用操作项：暂停/继续（串口是断开/连接）、清屏、直通/接管、重启会话、会话设置。
+/// 侧栏会话菜单与主区格子右键共用同一份口径；后台会话的状态异步查回来后再改文案。
+function quickSessionItems(
+  session: TreeSession,
+  getMenu: () => PopupMenuHandle | null
+) {
   const isLive = live.has(session.id);
   const serial = session.transport === "serial";
   const cachedStatus = serial ? serialStatusBySession.get(session.id) : undefined;
@@ -916,10 +921,6 @@ function showSessionMenu(session: TreeSession, x: number, y: number) {
   const pauseLabel = (down: boolean) => serial
     ? (down ? t("session.connect") : t("session.disconnect"))
     : (down ? t("session.resume") : t("session.pause"));
-
-  let menu: PopupMenuHandle | null = null;
-  /// 菜单还开着才回写：异步查到状态时用户可能已经把它关了
-  const stillOpen = () => menu?.element.isConnected === true;
 
   const pauseItem: PopupItem = {
     label: pauseLabel(pausedNow),
@@ -949,19 +950,6 @@ function showSessionMenu(session: TreeSession, x: number, y: number) {
     run: () => void setOverrideFor(session.id, overrideMode === "passthrough" ? "input_bar" : "passthrough")
   };
 
-  const renameItem: PopupItem = {
-    label: t("session.rename"),
-    run: () => {
-      renaming = session.id;
-      renderTree();
-    }
-  };
-
-  const settingsItem: PopupItem = {
-    label: t("session.settings"),
-    run: () => openSessionSettings(session)
-  };
-
   /// 重启：结束旧运行时并立即用同一 id 拉起新的。卡住没反应时的一键恢复入口。
   /// 串口会话同样适用（断开端口再重连）。冷会话没有运行时，改从格子的「重新拉起」进入。
   const restartItem: PopupItem = {
@@ -971,12 +959,59 @@ function showSessionMenu(session: TreeSession, x: number, y: number) {
     run: () => void restartSession(session.id)
   };
 
+  const settingsItem: PopupItem = {
+    label: t("session.settings"),
+    run: () => openSessionSettings(session)
+  };
+
+  // 后台会话没有本地状态：向它问一次，回来再把标签改对
+  if (isLive && session.id !== focusSessionId) {
+    const stillOpen = () => getMenu()?.element.isConnected === true;
+    const repaint = () => getMenu()?.repaint();
+    const stateCommand = serial ? "serial_status" : "pty_paused";
+    void invoke<boolean | SerialStatus>(stateCommand, { id: session.id }).then((state) => {
+      if (!stillOpen()) return;
+      const down = serial
+        ? (state as SerialStatus).paused || (state as SerialStatus).status !== "open"
+        : state as boolean;
+      pauseItem.label = pauseLabel(down);
+      repaint();
+    }).catch(() => {});
+    void invoke<Ownership>("pty_ownership", { id: session.id }).then((ownership) => {
+      if (!stillOpen()) return;
+      overrideMode = ownership.override;
+      overrideItem.label = ownership.override === "passthrough" ? t("session.passthrough") : t("session.takeover");
+      overrideItem.title = ownership.override === "passthrough"
+        ? t("input.lockedPassthroughHint")
+        : ownership.override === "input_bar" ? t("input.lockedInputHint") : t("input.overrideHint");
+      overrideItem.disabled = false;
+      repaint();
+    }).catch(() => {});
+  }
+
+  return { pauseItem, clearItem, overrideItem, restartItem, settingsItem };
+}
+
+function showSessionMenu(session: TreeSession, x: number, y: number) {
+  let menu: PopupMenuHandle | null = null;
+  /// 菜单还开着才回写：异步查到状态时用户可能已经把它关了
+  const stillOpen = () => menu?.element.isConnected === true;
+  const quick = quickSessionItems(session, () => menu);
+
+  const renameItem: PopupItem = {
+    label: t("session.rename"),
+    run: () => {
+      renaming = session.id;
+      renderTree();
+    }
+  };
+
   /// 冻结：结束进程/端口但保留记录、历史与屏幕，点开会按原参数重新拉起。
   /// 与「删除」是两件事，所以单独一项；冷会话无运行时可结束，禁用。
   const freezeItem: PopupItem = {
     label: t("session.freeze"),
     title: t("session.freezeHint"),
-    disabled: !isLive,
+    disabled: !live.has(session.id),
     run: () => void freezeSession(session.id)
   };
 
@@ -1011,31 +1046,16 @@ function showSessionMenu(session: TreeSession, x: number, y: number) {
     }
   };
 
-  const items: PopupItem[] = [pauseItem, clearItem, overrideItem, renameItem, settingsItem, restartItem, freezeItem, deleteItem];
-
-  // 后台会话没有本地状态：向它问一次，回来再把标签改对
-  if (isLive && session.id !== focusSessionId) {
-    const stateCommand = serial ? "serial_status" : "pty_paused";
-    void invoke<boolean | SerialStatus>(stateCommand, { id: session.id }).then((state) => {
-      if (!stillOpen()) return;
-      const down = serial
-        ? (state as SerialStatus).paused || (state as SerialStatus).status !== "open"
-        : state as boolean;
-      pauseItem.label = pauseLabel(down);
-      menu?.repaint();
-    }).catch(() => {});
-    void invoke<Ownership>("pty_ownership", { id: session.id }).then((ownership) => {
-      if (!stillOpen()) return;
-      overrideMode = ownership.override;
-      overrideItem.label = ownership.override === "passthrough" ? t("session.passthrough") : t("session.takeover");
-      overrideItem.title = ownership.override === "passthrough"
-        ? t("input.lockedPassthroughHint")
-        : ownership.override === "input_bar" ? t("input.lockedInputHint") : t("input.overrideHint");
-      overrideItem.disabled = false;
-      menu?.repaint();
-    }).catch(() => {});
-  }
-
+  const items: PopupItem[] = [
+    quick.pauseItem,
+    quick.clearItem,
+    quick.overrideItem,
+    renameItem,
+    quick.settingsItem,
+    quick.restartItem,
+    freezeItem,
+    deleteItem
+  ];
   menu = showPopupMenu({ x, y }, items, { minWidth: 132 });
 }
 
@@ -1796,7 +1816,7 @@ async function closePane(id: string) {
   }
 }
 
-/// 移除一格：销毁会话、历史与快照，布局折叠。右键菜单里要二次确认。
+/// 移除一格：销毁会话、历史与快照，布局折叠。侧栏会话菜单的「删除」要二次确认。
 async function removePane(id: string) {
   try {
     await invoke("pty_close", { id });
@@ -1815,27 +1835,30 @@ async function removePane(id: string) {
   if (focusSessionId) await focusProjectPane(focusSessionId);
 }
 
+/// 主区会话格右键：直接给常用快捷操作，不再放「关格 / 移除这一格」——
+/// 关格留在格子标题栏的 ×，删除留在侧栏会话菜单。
+/// 有终端选区时走 `tryCopySelectionMenu`（只弹复制），不会进这里。
 function showPaneMenu(id: string, x: number, y: number) {
-  let armed = false;
-  let handle: PopupMenuHandle | null = null;
-  const removeItem: PopupItem = {
-    label: t("pane.remove"),
-    danger: true,
+  const session = tree.find((item) => item.id === id);
+  if (!session) return;
+  const view = pool.view(id);
+  const selection = view?.term.hasSelection() ? view.term.getSelection() : "";
+  const copyItem: PopupItem = {
+    label: t("common.copy"),
+    disabled: !selection,
     run: () => {
-      if (!armed) {
-        armed = true;
-        removeItem.label = t("pane.removeConfirm");
-        handle?.repaint();
-        return "keep-open";
-      }
-      void removePane(id);
-      return;
+      if (!selection) return;
+      void navigator.clipboard.writeText(selection).catch((error: unknown) => {
+        console.warn(`[clipboard] 复制终端选区失败: ${String(error)}`);
+      });
     }
   };
-  handle = showPopupMenu(
+  let menu: PopupMenuHandle | null = null;
+  const quick = quickSessionItems(session, () => menu);
+  menu = showPopupMenu(
     { x, y },
-    [{ label: t("pane.close"), run: () => void closePane(id) }, removeItem],
-    { minWidth: 180 }
+    [copyItem, quick.clearItem, quick.pauseItem, quick.overrideItem, quick.restartItem, quick.settingsItem],
+    { minWidth: 132 }
   );
 }
 

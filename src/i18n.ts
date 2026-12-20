@@ -82,8 +82,6 @@ const DICT = {
 
   // ---------- 分格 ----------
   "pane.close": ["关格（保留记录与快照）", "Close pane (keep record and snapshot)"],
-  "pane.remove": ["移除这一格", "Remove this pane"],
-  "pane.removeConfirm": ["再次点击确认：历史与快照一起删", "Click again: history and snapshot are deleted"],
   "pane.resize": ["拖动调整比例 · 松手保存", "Drag to resize · release to save"],
   "pane.wake": ["重新拉起", "Restart"],
   "pane.connect": ["连接", "Connect"],
